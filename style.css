@@ -101,3 +101,19 @@ th .acct-del:hover{color:var(--badInk);background:var(--bad)}
 .modal-box .hint{font-size:11px;color:var(--muted);margin-bottom:10px;line-height:1.5}
 .modal-box textarea{width:100%;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:12px ui-monospace,monospace;resize:vertical}
 .modal-box input[type=file]{font-size:12px;color:var(--muted);margin:6px 0}
+
+/* auto-fit / responsive */
+#app{display:flex;flex-direction:column;min-height:100vh}
+#view{flex:1;min-height:0;display:flex;flex-direction:column}
+.layout{flex:1;min-height:0}
+.content{flex:1;min-height:0;overflow:auto}
+table.grid{width:100%}
+table.grid td{white-space:normal;word-break:break-word}
+table.grid td.num,table.grid td.ssn,table.grid td.dob{white-space:nowrap}
+.topbar{flex-wrap:wrap}
+@media (max-width:820px){
+  table.grid th,table.grid td{padding:5px 6px;font-size:12px}
+  .sidebar{width:140px}
+  .toolbar input{flex:1 1 auto;min-width:0}
+  .brand{font-size:13px}
+}

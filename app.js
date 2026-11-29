@@ -97,16 +97,39 @@ async function loadData() {
   DATA = r.data[0].data;
   ACTIVE_STATE = DATA.states.length ? DATA.states[0].code : null;
   render(); setStatus('synced');
+  // seed a baseline snapshot so the very first revert has somewhere to go
+  try {
+    const h = await call('/rest/v1/app_state_history?select=id&limit=1');
+    if (h.ok && h.data && h.data.length === 0) await snapshot();
+  } catch (e) {}
   return { ok: true };
 }
 
+async function snapshot() {
+  await call('/rest/v1/app_state_history', { method: 'POST', body: { data: DATA } });
+  const ids = await call('/rest/v1/app_state_history?select=id&order=id.desc&limit=20');
+  if (ids.ok && ids.data && ids.data.length === 20) {
+    const min = Math.min(...ids.data.map(x => x.id));
+    await call('/rest/v1/app_state_history?id=lt.' + min, { method: 'DELETE' });
+  }
+}
 function scheduleSave() {
   setStatus('saving…'); clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
     let r = await call('/rest/v1/app_state?id=eq.1', { method: 'PATCH', body: { data: DATA, updated_at: new Date().toISOString() } });
     if (r.status === 401 && await refresh()) r = await call('/rest/v1/app_state?id=eq.1', { method: 'PATCH', body: { data: DATA } });
+    if (r.ok) { try { await snapshot(); } catch (e) {} }
     setStatus(r.ok ? 'saved ✓' : 'SAVE FAILED');
   }, 300);
+}
+async function revert() {
+  const r = await call('/rest/v1/app_state_history?select=id,data&order=id.desc&limit=2');
+  if (!r.ok || !r.data || r.data.length < 2) { setStatus('nothing to undo'); return; }
+  const prev = r.data[1].data;
+  let p = await call('/rest/v1/app_state?id=eq.1', { method: 'PATCH', body: { data: prev, updated_at: new Date().toISOString() } });
+  if (p.status === 401 && await refresh()) p = await call('/rest/v1/app_state?id=eq.1', { method: 'PATCH', body: { data: prev } });
+  if (p.ok) { await call('/rest/v1/app_state_history?id=eq.' + r.data[0].id, { method: 'DELETE' }); await loadData(); setStatus('reverted ✓'); }
+  else setStatus('revert failed');
 }
 
 // ---------------- rendering ----------------
@@ -351,6 +374,7 @@ $('#login-form').addEventListener('submit', async (e) => {
   } else { err.style.color = ''; err.textContent = res.msg; }
 });
 $('#logout').onclick = () => { localStorage.removeItem('auth'); AUTH = null; showLogin(); };
+$('#revert').onclick = () => { revert(); };
 
 // add-account modal
 $('#addacct').onclick = () => { $('#acctmodal').hidden = false; $('#acct-err').textContent = ''; $('#acct-first').focus(); };
@@ -381,7 +405,7 @@ $('#imp-go').onclick = () => {
 window.__sheet = { get data() { return DATA; }, recomputeStates, scheduleSave, render };
 
 // build tag + live reachability check so failures are visible, not silent
-document.getElementById('build').textContent = 'build b12';
+document.getElementById('build').textContent = 'build b13';
 (async () => {
   const net = document.getElementById('net');
   const r = await call('/auth/v1/settings', { auth: false, timeout: 8000 });

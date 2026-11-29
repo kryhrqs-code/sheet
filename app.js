@@ -192,9 +192,11 @@ const norm = s => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const ssnDigits = s => (s || '').replace(/\D/g, '');
 function normDOB(v) {
   v = (v || '').trim(); if (!v) return '';
-  if (/^\d{4,5}$/.test(v)) { const n = +v; if (n > 20000 && n < 60000) { const d = new Date(Date.UTC(1899, 11, 30) + n * 86400000); return d.toISOString().slice(0, 10); } }
-  const m = v.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
-  if (m) return `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+  if (/^\d{4,5}$/.test(v)) { const n = +v; if (n > 20000 && n < 60000) { const d = new Date(Date.UTC(1899, 11, 30) + n * 86400000); return `${String(d.getUTCMonth() + 1).padStart(2, '0')}/${String(d.getUTCDate()).padStart(2, '0')}/${d.getUTCFullYear()}`; } }
+  let m = v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) return `${m[2]}/${m[3]}/${m[1]}`;
+  m = v.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (m) return `${m[1].padStart(2, '0')}/${m[2].padStart(2, '0')}/${m[3]}`;
   return v;
 }
 function stateOf(addy) { const m = (addy || '').match(/,\s*([A-Za-z]{2})\s+\d{5}/); return m ? m[1].toUpperCase() : 'UNKNOWN'; }
@@ -379,7 +381,7 @@ $('#imp-go').onclick = () => {
 window.__sheet = { get data() { return DATA; }, recomputeStates, scheduleSave, render };
 
 // build tag + live reachability check so failures are visible, not silent
-document.getElementById('build').textContent = 'build b11';
+document.getElementById('build').textContent = 'build b12';
 (async () => {
   const net = document.getElementById('net');
   const r = await call('/auth/v1/settings', { auth: false, timeout: 8000 });

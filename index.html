@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sheet</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
   <!-- login -->
@@ -34,12 +34,26 @@
       </nav>
       <div class="grow"></div>
       <span class="status" id="status">ready</span>
+      <button id="addacct" class="pill-btn" title="add an account column">+ account</button>
       <button id="theme" class="icon-btn" title="dark / light">🌙</button>
       <button id="logout" class="icon-btn" title="sign out" style="width:auto;padding:0 12px">logout</button>
     </header>
     <main id="view"></main>
   </div>
 
-  <script src="app.js?v=9"></script>
+  <div id="acctmodal" class="modal" hidden>
+    <div class="modal-box">
+      <h3>Add account</h3>
+      <label>first name</label><input id="acct-first" autocomplete="off">
+      <label>carrier name</label><input id="acct-carrier" autocomplete="off">
+      <div class="modal-actions">
+        <button id="acct-cancel" class="ghost">cancel</button>
+        <button id="acct-add">add column</button>
+      </div>
+      <div id="acct-err" class="err"></div>
+    </div>
+  </div>
+
+  <script src="app.js?v=10"></script>
 </body>
 </html>

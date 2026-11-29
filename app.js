@@ -138,12 +138,43 @@ function editCell(td, get, set, opts = {}) {
   return td;
 }
 function renderTabs() { document.querySelectorAll('.tab').forEach(b => { b.classList.toggle('active', b.dataset.tab === TAB); b.onclick = () => { TAB = b.dataset.tab; render(); }; }); }
+
+// ---- dynamic account columns ----
+function acctTh(a) {
+  const th = el('th');
+  const span = el('span', 'acct-label', a.label);
+  span.title = 'double-click to rename';
+  span.ondblclick = () => { const nl = prompt('Rename account', a.label); if (nl != null && nl.trim()) { a.label = nl.trim(); scheduleSave(); render(); } };
+  const x = el('button', 'acct-del', '×'); x.title = 'remove account';
+  x.onclick = () => { if (confirm(`Remove account "${a.label}" and its used marks?`)) removeAccount(a.key); };
+  th.append(span, x);
+  return th;
+}
+function addAccount(first, carrier) {
+  const f = (first || '').trim(), c = (carrier || '').trim();
+  if (!f || !c) return false;
+  const label = f + ' ' + c;
+  let base = (f + '_' + c).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'acc';
+  let key = base, n = 2;
+  while (DATA.accounts.some(a => a.key === key)) key = base + '_' + (n++);
+  DATA.accounts.push({ key, label });
+  DATA.leads.forEach(l => { l.used = l.used || {}; if (!(key in l.used)) l.used[key] = null; });
+  DATA.banks.forEach(b => { b.used = b.used || {}; if (!(key in b.used)) b.used[key] = ''; });
+  scheduleSave(); render();
+  return true;
+}
+function removeAccount(key) {
+  DATA.accounts = DATA.accounts.filter(a => a.key !== key);
+  DATA.leads.forEach(l => { if (l.used) delete l.used[key]; });
+  DATA.banks.forEach(b => { if (b.used) delete b.used[key]; });
+  scheduleSave(); render();
+}
 function renderBanks() {
   const wrap = el('div', 'content'); const tb = el('div', 'toolbar');
   tb.append(el('div', 'count', `${DATA.banks.length} accounts — click any cell to edit`)); wrap.append(tb);
   const t = el('table', 'grid'); const hr = el('tr');
   ['acc', 'rou'].forEach(h => hr.append(el('th', '', h)));
-  DATA.accounts.forEach(a => hr.append(el('th', '', a.label)));
+  DATA.accounts.forEach(a => hr.append(acctTh(a)));
   const thead = el('thead'); thead.append(hr); t.append(thead);
   const tbody = el('tbody');
   DATA.banks.forEach(b => {
@@ -171,7 +202,7 @@ function renderLeads() {
   else {
     const t = el('table', 'grid'); const hr = el('tr');
     ['Name', 'Addy', 'SSN', 'DOB'].forEach(h => hr.append(el('th', '', h)));
-    DATA.accounts.forEach(a => hr.append(el('th', '', a.label))); hr.append(el('th', '', 'Notes'));
+    DATA.accounts.forEach(a => hr.append(acctTh(a))); hr.append(el('th', '', 'Notes'));
     const thead = el('thead'); thead.append(hr); t.append(thead);
     const tbody = el('tbody');
     rows.forEach(l => {
@@ -228,8 +259,18 @@ $('#login-form').addEventListener('submit', async (e) => {
 });
 $('#logout').onclick = () => { localStorage.removeItem('auth'); AUTH = null; showLogin(); };
 
+// add-account modal
+$('#addacct').onclick = () => { $('#acctmodal').hidden = false; $('#acct-err').textContent = ''; $('#acct-first').focus(); };
+$('#acct-cancel').onclick = () => { $('#acctmodal').hidden = true; };
+$('#acct-add').onclick = () => {
+  if (addAccount($('#acct-first').value, $('#acct-carrier').value)) {
+    $('#acctmodal').hidden = true; $('#acct-first').value = ''; $('#acct-carrier').value = '';
+  } else { $('#acct-err').textContent = 'enter both a first name and a carrier'; }
+};
+$('#acctmodal').addEventListener('click', (e) => { if (e.target.id === 'acctmodal') $('#acctmodal').hidden = true; });
+
 // build tag + live reachability check so failures are visible, not silent
-document.getElementById('build').textContent = 'build b9';
+document.getElementById('build').textContent = 'build b10';
 (async () => {
   const net = document.getElementById('net');
   const r = await call('/auth/v1/settings', { auth: false, timeout: 8000 });

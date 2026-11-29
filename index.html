@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sheet</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=10">
+<link rel="stylesheet" href="style.css?v=11">
 </head>
 <body>
   <!-- login -->
@@ -54,6 +54,21 @@
     </div>
   </div>
 
-  <script src="app.js?v=10"></script>
+  <div id="importmodal" class="modal" hidden>
+    <div class="modal-box wide">
+      <h3 id="imp-title">Import</h3>
+      <div class="hint" id="imp-hint"></div>
+      <input type="file" id="imp-file" accept=".csv,.txt">
+      <label>or paste rows</label>
+      <textarea id="imp-text" rows="9" placeholder=""></textarea>
+      <div class="modal-actions">
+        <button id="imp-cancel" class="ghost">cancel</button>
+        <button id="imp-go">import</button>
+      </div>
+      <div id="imp-result" class="err"></div>
+    </div>
+  </div>
+
+  <script src="app.js?v=11"></script>
 </body>
 </html>

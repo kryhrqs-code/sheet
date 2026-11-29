@@ -169,8 +169,98 @@ function removeAccount(key) {
   DATA.banks.forEach(b => { if (b.used) delete b.used[key]; });
   scheduleSave(); render();
 }
+
+// ---------------- mass import ----------------
+function parseCSV(text) {
+  const rows = []; let row = [], cur = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; }
+      else cur += c;
+    } else {
+      if (c === '"') q = true;
+      else if (c === ',') { row.push(cur); cur = ''; }
+      else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cur); cur = ''; if (row.some(x => x.trim() !== '')) rows.push(row); row = []; }
+      else cur += c;
+    }
+  }
+  if (cur !== '' || row.length) { row.push(cur); if (row.some(x => x.trim() !== '')) rows.push(row); }
+  return rows;
+}
+const norm = s => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const ssnDigits = s => (s || '').replace(/\D/g, '');
+function normDOB(v) {
+  v = (v || '').trim(); if (!v) return '';
+  if (/^\d{4,5}$/.test(v)) { const n = +v; if (n > 20000 && n < 60000) { const d = new Date(Date.UTC(1899, 11, 30) + n * 86400000); return d.toISOString().slice(0, 10); } }
+  const m = v.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (m) return `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+  return v;
+}
+function stateOf(addy) { const m = (addy || '').match(/,\s*([A-Za-z]{2})\s+\d{5}/); return m ? m[1].toUpperCase() : 'UNKNOWN'; }
+function leadKey(l) { return norm(l.name) + '|' + norm(l.addy); }
+function recomputeStates() {
+  const c = {}; DATA.leads.forEach(l => { c[l.state] = (c[l.state] || 0) + 1; });
+  const order = ['CA', 'OH', 'VA', 'UNKNOWN']; const out = [];
+  order.forEach(s => { if (c[s]) out.push({ code: s, count: c[s] }); });
+  Object.keys(c).forEach(s => { if (!order.includes(s)) out.push({ code: s, count: c[s] }); });
+  DATA.states = out;
+}
+function importLeads(text) {
+  const rows = parseCSV(text); if (!rows.length) return { added: 0, skipped: 0 };
+  const hdr = rows[0].map(x => x.trim().toLowerCase());
+  const hasHeader = hdr.some(h => /^(name|addy|address|ssn|dob|full name)$/.test(h));
+  const map = {}; hdr.forEach((h, i) => { if (/name/.test(h)) map.name = i; else if (/addy|address|street/.test(h)) map.addy = i; else if (/ssn/.test(h)) map.ssn = i; else if (/dob|birth|date/.test(h)) map.dob = i; });
+  const dataRows = hasHeader ? rows.slice(1) : rows;
+  const seen = new Set();
+  DATA.leads.forEach(l => { seen.add(leadKey(l)); const d = ssnDigits(l.ssn); if (d) seen.add('ssn:' + d); });
+  let added = 0, skipped = 0;
+  dataRows.forEach(r => {
+    const name = (r[map.name] || '').trim(), addy = (r[map.addy] || '').trim();
+    const ssn = ssnDigits(r[map.ssn] || ''), dob = normDOB(r[map.dob] || '');
+    if (!name && !addy && !ssn) return;
+    const k = leadKey({ name, addy }); const sk = ssn ? ('ssn:' + ssn) : null;
+    if (seen.has(k) || (sk && seen.has(sk))) { skipped++; return; }
+    seen.add(k); if (sk) seen.add(sk);
+    DATA.leads.push({ name, addy, ssn, dob, state: stateOf(addy), used: {}, notes: '' });
+    added++;
+  });
+  recomputeStates(); scheduleSave(); render();
+  return { added, skipped };
+}
+function importBanks(text) {
+  const rows = parseCSV(text); if (!rows.length) return { added: 0, skipped: 0 };
+  const hdr = rows[0].map(x => x.trim().toLowerCase());
+  const hasHeader = hdr.some(h => /acc|rou|routing|account/.test(h));
+  const map = {}; hdr.forEach((h, i) => { if (/acc|account/.test(h)) map.acc = i; else if (/rou|routing/.test(h)) map.rou = i; });
+  const dataRows = hasHeader ? rows.slice(1) : rows;
+  const seen = new Set(DATA.banks.map(b => ssnDigits(b.acc)));
+  let added = 0, skipped = 0;
+  dataRows.forEach(r => {
+    const acc = (r[map.acc] || '').trim(), rou = (r[map.rou] || '').trim();
+    if (!acc) return;
+    const k = ssnDigits(acc);
+    if (seen.has(k)) { skipped++; return; }
+    seen.add(k);
+    DATA.banks.push({ acc, rou, used: {} });
+    added++;
+  });
+  scheduleSave(); render();
+  return { added, skipped };
+}
+let IMPORT_TYPE = 'leads';
+function openImport(type) {
+  IMPORT_TYPE = type;
+  $('#imp-title').textContent = 'Import ' + type;
+  $('#imp-hint').textContent = type === 'leads'
+    ? 'columns: name, addy, ssn, dob  (header optional). rows already in the sheet are skipped.'
+    : 'columns: acc, rou  (header optional). duplicate account numbers are skipped.';
+  $('#imp-text').value = ''; $('#imp-result').textContent = ''; $('#imp-file').value = '';
+  $('#importmodal').hidden = false;
+}
 function renderBanks() {
   const wrap = el('div', 'content'); const tb = el('div', 'toolbar');
+  const impB = el('button', 'pill-btn', 'import'); impB.onclick = () => openImport('banks'); tb.append(impB);
   tb.append(el('div', 'count', `${DATA.banks.length} accounts — click any cell to edit`)); wrap.append(tb);
   const t = el('table', 'grid'); const hr = el('tr');
   ['acc', 'rou'].forEach(h => hr.append(el('th', '', h)));
@@ -197,7 +287,8 @@ function renderLeads() {
   const content = el('div', 'content'); const tb = el('div', 'toolbar');
   const search = el('input'); search.placeholder = 'filter name / street / ssn…'; search.value = SEARCH; search.oninput = () => { SEARCH = search.value; render(); };
   const rows = DATA.leads.filter(l => l.state === ACTIVE_STATE && (!SEARCH || (l.name + ' ' + l.addy + ' ' + l.ssn + ' ' + l.dob).toLowerCase().includes(SEARCH.toLowerCase())));
-  tb.append(search, el('div', 'count', `${rows.length} lead(s) in ${ACTIVE_STATE} — click any cell to edit`)); content.append(tb);
+  const impL = el('button', 'pill-btn', 'import'); impL.onclick = () => openImport('leads');
+  tb.append(search, impL, el('div', 'count', `${rows.length} lead(s) in ${ACTIVE_STATE} — click any cell to edit`)); content.append(tb);
   if (!rows.length) content.append(el('div', 'empty-msg', 'no leads in this state'));
   else {
     const t = el('table', 'grid'); const hr = el('tr');
@@ -269,8 +360,26 @@ $('#acct-add').onclick = () => {
 };
 $('#acctmodal').addEventListener('click', (e) => { if (e.target.id === 'acctmodal') $('#acctmodal').hidden = true; });
 
+// import wiring
+$('#imp-cancel').onclick = () => { $('#importmodal').hidden = true; };
+$('#importmodal').addEventListener('click', (e) => { if (e.target.id === 'importmodal') $('#importmodal').hidden = true; });
+$('#imp-file').addEventListener('change', (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const rd = new FileReader(); rd.onload = () => { $('#imp-text').value = rd.result; }; rd.readAsText(f);
+});
+$('#imp-go').onclick = () => {
+  const txt = $('#imp-text').value.trim();
+  if (!txt) { $('#imp-result').style.color = ''; $('#imp-result').textContent = 'nothing to import'; return; }
+  const r = IMPORT_TYPE === 'leads' ? importLeads(txt) : importBanks(txt);
+  $('#imp-result').style.color = 'var(--okInk)';
+  $('#imp-result').textContent = `${r.added} added, ${r.skipped} skipped (already present)`;
+};
+
+// expose for testing/automation
+window.__sheet = { get data() { return DATA; }, recomputeStates, scheduleSave, render };
+
 // build tag + live reachability check so failures are visible, not silent
-document.getElementById('build').textContent = 'build b10';
+document.getElementById('build').textContent = 'build b11';
 (async () => {
   const net = document.getElementById('net');
   const r = await call('/auth/v1/settings', { auth: false, timeout: 8000 });

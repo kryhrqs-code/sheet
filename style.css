@@ -74,3 +74,5 @@ td.mark:empty::before{content:'—';color:var(--empty);font-weight:400}
 .login-box button{margin-top:16px;width:100%;padding:10px;border:0;border-radius:8px;background:var(--accent);color:#fff;font-weight:700;cursor:pointer}
 .login-box button:disabled{opacity:.5;cursor:not-allowed}
 .err{color:#ff8f8f;font-size:12px;margin-top:10px;min-height:16px}
+
+.ver{font-size:11px;color:var(--muted);margin-top:8px;min-height:14px}

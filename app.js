@@ -39,7 +39,7 @@ async function call(path, { method = 'GET', body, auth = true, timeout = 15000 }
 }
 
 async function login(user, pass) {
-  const r = await call('/auth/v1/token?grant_type=password', { method: 'POST', auth: false, body: { email: emailFor(user), password: pass } });
+  const r = await call('/auth/v1/token?grant_type=password', { method: 'POST', auth: false, timeout: 8000, body: { email: emailFor(user), password: pass } });
   if (r.ok && r.data && r.data.access_token) {
     saveAuth({ access_token: r.data.access_token, refresh_token: r.data.refresh_token, expires_at: Date.now() + (r.data.expires_in || 3600) * 1000 });
     return { ok: true };
@@ -194,6 +194,14 @@ $('#login-form').addEventListener('submit', async (e) => {
 });
 $('#logout').onclick = () => { localStorage.removeItem('auth'); AUTH = null; showLogin(); };
 
+// build tag + live reachability check so failures are visible, not silent
+document.getElementById('build').textContent = 'build b4';
+(async () => {
+  const net = document.getElementById('net');
+  const r = await call('/auth/v1/settings', { auth: false, timeout: 8000 });
+  if (r.ok) { net.textContent = 'server reachable'; net.style.color = 'var(--muted)'; }
+  else { net.textContent = 'server UNREACHABLE — ' + (r.error || ('http ' + r.status)) + ' (VPN / extension / DNS)'; net.style.color = '#ff8f8f'; }
+})();
 (async () => {
   if (await authReady()) { await enterApp(); }
   else { showLogin(); }

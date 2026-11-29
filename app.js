@@ -47,12 +47,12 @@ function xhrToken(email, pass) {
     x.open('POST', SUPABASE_URL + '/auth/v1/token?grant_type=password', true);
     x.timeout = 8000;
     x.setRequestHeader('apikey', SUPABASE_ANON);
-    x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+    x.setRequestHeader('Content-Type', 'application/json');
     x.onload = () => resolve({ status: x.status, text: x.responseText || '' });
     x.onerror = () => resolve({ status: 0, error: 'network error — request blocked (VPN / extension / DNS)' });
     x.ontimeout = () => resolve({ status: 0, error: 'timed out after 8s — request blocked or hanging' });
     x.onabort = () => resolve({ status: 0, error: 'request aborted' });
-    x.send('grant_type=password&email=' + encodeURIComponent(email) + '&password=' + encodeURIComponent(pass));
+    x.send(JSON.stringify({ email, password: pass }));
   });
 }
 async function login(user, pass) {
@@ -219,7 +219,7 @@ $('#login-form').addEventListener('submit', async (e) => {
 $('#logout').onclick = () => { localStorage.removeItem('auth'); AUTH = null; showLogin(); };
 
 // build tag + live reachability check so failures are visible, not silent
-document.getElementById('build').textContent = 'build b6';
+document.getElementById('build').textContent = 'build b7';
 (async () => {
   const net = document.getElementById('net');
   const r = await call('/auth/v1/settings', { auth: false, timeout: 8000 });

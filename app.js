@@ -13,6 +13,11 @@ let TAB = 'banks', ACTIVE_STATE = null, SEARCH = '', saveTimer = null;
 const $ = (s, r = document) => r.querySelector(s);
 const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
 const setStatus = (t) => { const s = $('#status'); if (s) s.textContent = t; };
+function trace(m) {
+  const t = document.getElementById('trace');
+  if (t) { t.textContent += (t.textContent ? '\n' : '') + new Date().toLocaleTimeString() + '  ' + m; t.scrollTop = t.scrollHeight; }
+  console.log('[login]', m);
+}
 
 function emailFor(user) {
   const u = (user || '').trim();
@@ -48,10 +53,11 @@ function xhrToken(email, pass) {
     x.timeout = 8000;
     x.setRequestHeader('apikey', SUPABASE_ANON);
     x.setRequestHeader('Content-Type', 'application/json');
-    x.onload = () => resolve({ status: x.status, text: x.responseText || '' });
-    x.onerror = () => resolve({ status: 0, error: 'network error — request blocked (VPN / extension / DNS)' });
-    x.ontimeout = () => resolve({ status: 0, error: 'timed out after 8s — request blocked or hanging' });
-    x.onabort = () => resolve({ status: 0, error: 'request aborted' });
+    x.onload = () => { trace('response http ' + x.status); resolve({ status: x.status, text: x.responseText || '' }); };
+    x.onerror = () => { trace('xhr onerror (blocked)'); resolve({ status: 0, error: 'network error — request blocked (VPN / extension / DNS)' }); };
+    x.ontimeout = () => { trace('xhr ontimeout after 8s'); resolve({ status: 0, error: 'timed out after 8s — request blocked or hanging' }); };
+    x.onabort = () => { trace('xhr onabort'); resolve({ status: 0, error: 'request aborted' }); };
+    trace('POST /auth/v1/token …');
     x.send(JSON.stringify({ email, password: pass }));
   });
 }
@@ -209,9 +215,13 @@ async function enterApp() {
 $('#login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const err = $('#lerr'); err.style.color = 'var(--muted)'; err.textContent = 'signing in…';
+  trace('clicked enter');
+  let secs = 0; const iv = setInterval(() => { secs++; err.textContent = 'signing in… ' + secs + 's'; }, 1000);
   let res;
   try { res = await login($('#lu').value, $('#lp').value); }
   catch (ex) { res = { ok: false, msg: 'error: ' + (ex.message || ex) }; }
+  clearInterval(iv);
+  trace('login result ok=' + res.ok + (res.msg ? (' msg=' + res.msg) : ''));
   if (res.ok) {
     try { await enterApp(); } catch (ex) { err.style.color = ''; err.textContent = 'loaded but render error: ' + (ex.message || ex); }
   } else { err.style.color = ''; err.textContent = res.msg; }
@@ -219,7 +229,7 @@ $('#login-form').addEventListener('submit', async (e) => {
 $('#logout').onclick = () => { localStorage.removeItem('auth'); AUTH = null; showLogin(); };
 
 // build tag + live reachability check so failures are visible, not silent
-document.getElementById('build').textContent = 'build b7';
+document.getElementById('build').textContent = 'build b8';
 (async () => {
   const net = document.getElementById('net');
   const r = await call('/auth/v1/settings', { auth: false, timeout: 8000 });

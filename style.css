@@ -76,3 +76,5 @@ td.mark:empty::before{content:'—';color:var(--empty);font-weight:400}
 .err{color:#ff8f8f;font-size:12px;margin-top:10px;min-height:16px}
 
 .ver{font-size:11px;color:var(--muted);margin-top:8px;min-height:14px}
+
+.trace{font:11px ui-monospace,monospace;color:var(--muted);white-space:pre-wrap;max-height:130px;overflow:auto;margin-top:10px;background:rgba(0,0,0,.05);border-radius:6px;padding:6px}

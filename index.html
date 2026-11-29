@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sheet</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script src="supabase.js"></script>
+</head>
+<body>
+  <!-- login -->
+  <div id="login" class="login-wrap" hidden>
+    <form id="login-form" class="login-box">
+      <h1>Sign in</h1>
+      <label>username</label>
+      <input id="lu" autocomplete="username" autofocus>
+      <label>password</label>
+      <input id="lp" type="password" autocomplete="current-password">
+      <button type="submit">enter</button>
+      <div id="lerr" class="err"></div>
+    </form>
+  </div>
+
+  <!-- app -->
+  <div id="app" hidden>
+    <header class="topbar">
+      <div class="brand">Sheet</div>
+      <nav class="tabs">
+        <button data-tab="banks" class="tab">Banks</button>
+        <button data-tab="leads" class="tab">Leads</button>
+      </nav>
+      <div class="grow"></div>
+      <span class="status" id="status">ready</span>
+      <button id="theme" class="icon-btn" title="dark / light">🌙</button>
+      <button id="logout" class="icon-btn" title="sign out" style="width:auto;padding:0 12px">logout</button>
+    </header>
+    <main id="view"></main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

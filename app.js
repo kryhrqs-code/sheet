@@ -39,14 +39,33 @@ async function call(path, { method = 'GET', body, auth = true, timeout = 15000 }
   } finally { clearTimeout(t); }
 }
 
+// login via XHR: native timeout always fires, form-encoded body avoids CORS
+// preflight. Always resolves with a definite result — never a silent hang.
+function xhrToken(email, pass) {
+  return new Promise((resolve) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', SUPABASE_URL + '/auth/v1/token?grant_type=password', true);
+    x.timeout = 8000;
+    x.setRequestHeader('apikey', SUPABASE_ANON);
+    x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+    x.onload = () => resolve({ status: x.status, text: x.responseText || '' });
+    x.onerror = () => resolve({ status: 0, error: 'network error — request blocked (VPN / extension / DNS)' });
+    x.ontimeout = () => resolve({ status: 0, error: 'timed out after 8s — request blocked or hanging' });
+    x.onabort = () => resolve({ status: 0, error: 'request aborted' });
+    x.send('grant_type=password&email=' + encodeURIComponent(email) + '&password=' + encodeURIComponent(pass));
+  });
+}
 async function login(user, pass) {
-  const r = await call('/auth/v1/token?grant_type=password', { method: 'POST', auth: false, timeout: 8000, body: { email: emailFor(user), password: pass } });
-  if (r.ok && r.data && r.data.access_token) {
-    saveAuth({ access_token: r.data.access_token, refresh_token: r.data.refresh_token, expires_at: Date.now() + (r.data.expires_in || 3600) * 1000 });
+  const r = await xhrToken(emailFor(user), pass);
+  if (r.error) return { ok: false, msg: r.error };
+  let data = null; try { data = JSON.parse(r.text); } catch (e) {}
+  if (r.status >= 200 && r.status < 300 && data && data.access_token) {
+    saveAuth({ access_token: data.access_token, refresh_token: data.refresh_token, expires_at: Date.now() + (data.expires_in || 3600) * 1000 });
     return { ok: true };
   }
   if (r.status === 400) return { ok: false, msg: 'wrong username or password' };
-  return { ok: false, msg: r.error || ('sign-in failed (http ' + r.status + ')') };
+  const m = (data && (data.error_description || data.msg || data.error)) || (r.text || '').slice(0, 140);
+  return { ok: false, msg: 'sign-in failed (http ' + r.status + '): ' + m };
 }
 
 async function refresh() {
@@ -200,7 +219,7 @@ $('#login-form').addEventListener('submit', async (e) => {
 $('#logout').onclick = () => { localStorage.removeItem('auth'); AUTH = null; showLogin(); };
 
 // build tag + live reachability check so failures are visible, not silent
-document.getElementById('build').textContent = 'build b5';
+document.getElementById('build').textContent = 'build b6';
 (async () => {
   const net = document.getElementById('net');
   const r = await call('/auth/v1/settings', { auth: false, timeout: 8000 });

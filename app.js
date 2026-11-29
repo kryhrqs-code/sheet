@@ -6,7 +6,8 @@
 const SUPABASE_URL = "https://svmthvofrbvjbbahiynr.supabase.co";
 const SUPABASE_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InN2bXRodm9mcmJ2amJiYWhpeW5yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU5MjE0MDQsImV4cCI6MjExMTQ5NzQwNH0.VlWh_LEsqW2YwgV2w67paWLQBTexAwl4X63zfeYHMDw";
 
-let AUTH = JSON.parse(localStorage.getItem('auth') || 'null');
+let AUTH = null;
+try { AUTH = JSON.parse(localStorage.getItem('auth') || 'null'); } catch (e) { AUTH = null; }
 let DATA = { accounts: [], states: [], leads: [], banks: [] };
 let TAB = 'banks', ACTIVE_STATE = null, SEARCH = '', saveTimer = null;
 const $ = (s, r = document) => r.querySelector(s);
@@ -17,7 +18,7 @@ function emailFor(user) {
   const u = (user || '').trim();
   return u.includes('@') ? u.toLowerCase() : u.replace(/\s+/g, '').toLowerCase() + '@oyvey.local';
 }
-function saveAuth(d) { AUTH = d; localStorage.setItem('auth', JSON.stringify(d)); }
+function saveAuth(d) { AUTH = d; try { localStorage.setItem('auth', JSON.stringify(d)); } catch (e) { /* private mode: keep in memory */ } }
 
 async function call(path, { method = 'GET', body, auth = true, timeout = 15000 } = {}) {
   const ctrl = new AbortController();
@@ -178,24 +179,28 @@ async function enterApp() {
 
 // theme
 (function () {
-  if (localStorage.getItem('theme') === 'dark') document.body.classList.add('dark');
+  let dark = false; try { dark = localStorage.getItem('theme') === 'dark'; } catch (e) {}
+  if (dark) document.body.classList.add('dark');
   const btn = $('#theme');
   const sync = () => btn.textContent = document.body.classList.contains('dark') ? '☀️' : '🌙';
   sync();
-  btn.onclick = () => { document.body.classList.toggle('dark'); localStorage.setItem('theme', document.body.classList.contains('dark') ? 'dark' : 'light'); sync(); };
+  btn.onclick = () => { document.body.classList.toggle('dark'); try { localStorage.setItem('theme', document.body.classList.contains('dark') ? 'dark' : 'light'); } catch (e) {} sync(); };
 })();
 
 $('#login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const err = $('#lerr'); err.style.color = 'var(--muted)'; err.textContent = 'signing in…';
-  const res = await login($('#lu').value, $('#lp').value);
-  if (res.ok) { await enterApp(); }
-  else { err.style.color = ''; err.textContent = res.msg; }
+  let res;
+  try { res = await login($('#lu').value, $('#lp').value); }
+  catch (ex) { res = { ok: false, msg: 'error: ' + (ex.message || ex) }; }
+  if (res.ok) {
+    try { await enterApp(); } catch (ex) { err.style.color = ''; err.textContent = 'loaded but render error: ' + (ex.message || ex); }
+  } else { err.style.color = ''; err.textContent = res.msg; }
 });
 $('#logout').onclick = () => { localStorage.removeItem('auth'); AUTH = null; showLogin(); };
 
 // build tag + live reachability check so failures are visible, not silent
-document.getElementById('build').textContent = 'build b4';
+document.getElementById('build').textContent = 'build b5';
 (async () => {
   const net = document.getElementById('net');
   const r = await call('/auth/v1/settings', { auth: false, timeout: 8000 });

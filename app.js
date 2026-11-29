@@ -1,63 +1,89 @@
 // language: JavaScript, file: web/app.js
-// Public, Supabase-backed version. Logs in via Supabase Auth (email/password),
-// then reads/writes the app_state document under RLS. No local server needed.
-// The anon key below is public by design; RLS keeps it locked out of the data.
+// Self-contained, no library: talks to Supabase Auth + REST with plain fetch.
+// Deterministic login (calls startApp directly on success, with a timeout), so
+// a blocked network shows an error instead of hanging on "signing in…".
 
 const SUPABASE_URL = "https://svmthvofrbvjbbahiynr.supabase.co";
-const SUPABASE_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InN2bXRodm9mcmJ2amJiYWhpeW5yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU5MjE0MDQsImV4cCI6MjExMTQ5NzQwNH0.VlWh_LEsqW2YwgV2w67paWLQBTexAwl4X63zfeYHMDw"; // replaced below at deploy
-const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON);
+const SUPABASE_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InN2bXRodm9mcmJ2amJiYWhpeW5yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU5MjE0MDQsImV4cCI6MjExMTQ5NzQwNH0.VlWh_LEsqW2YwgV2w67paWLQBTexAwl4X63zfeYHMDw";
 
+let AUTH = JSON.parse(localStorage.getItem('auth') || 'null');
 let DATA = { accounts: [], states: [], leads: [], banks: [] };
 let TAB = 'banks', ACTIVE_STATE = null, SEARCH = '', saveTimer = null;
 const $ = (s, r = document) => r.querySelector(s);
 const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
+const setStatus = (t) => { const s = $('#status'); if (s) s.textContent = t; };
 
-// ---------- auth ----------
 function emailFor(user) {
   const u = (user || '').trim();
-  if (u.includes('@')) return u.toLowerCase();
-  return u.replace(/\s+/g, '').toLowerCase() + '@oyvey.local';
+  return u.includes('@') ? u.toLowerCase() : u.replace(/\s+/g, '').toLowerCase() + '@oyvey.local';
 }
-function lockState() {
-  const until = parseInt(localStorage.getItem('lockUntil') || '0', 10);
-  return until > Date.now() ? Math.ceil((until - Date.now()) / 60000) : 0;
-}
-function bumpFail() {
-  const n = (parseInt(localStorage.getItem('fails') || '0', 10)) + 1;
-  localStorage.setItem('fails', n);
-  if (n >= 3) { localStorage.setItem('lockUntil', String(Date.now() + 15 * 60000)); localStorage.setItem('fails', '0'); }
-  return n;
-}
-function showLogin(msg = '') {
-  $('#login').hidden = false; $('#app').hidden = true;
-  const lock = lockState();
-  $('#lerr').textContent = lock ? `locked — too many tries. try again in ${lock} min.` : msg;
-}
-async function startApp() {
-  $('#login').hidden = true; $('#app').hidden = false;
-  await loadData();
-}
-async function loadData() {
-  setStatus('loading…');
-  const { data, error } = await sb.from('app_state').select('data').eq('id', 1).single();
-  if (error) { setStatus('load failed'); console.error(error); return; }
-  DATA = data.data;
-  ACTIVE_STATE = DATA.states.length ? DATA.states[0].code : null;
-  render(); setStatus('synced');
+function saveAuth(d) { AUTH = d; localStorage.setItem('auth', JSON.stringify(d)); }
+
+async function call(path, { method = 'GET', body, auth = true, timeout = 15000 } = {}) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeout);
+  const headers = { 'apikey': SUPABASE_ANON };
+  if (body) headers['Content-Type'] = 'application/json';
+  if (auth && AUTH && AUTH.access_token) headers['Authorization'] = 'Bearer ' + AUTH.access_token;
+  try {
+    const r = await fetch(SUPABASE_URL + path, {
+      method, headers, signal: ctrl.signal,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const text = await r.text();
+    let data = null; try { data = JSON.parse(text); } catch (e) {}
+    return { ok: r.ok, status: r.status, data, text };
+  } catch (e) {
+    return { ok: false, status: 0, error: e.name === 'AbortError' ? 'timed out (network blocked?)' : (e.message || 'network error') };
+  } finally { clearTimeout(t); }
 }
 
-// ---------- save ----------
-function setStatus(t) { $('#status').textContent = t; }
+async function login(user, pass) {
+  const r = await call('/auth/v1/token?grant_type=password', { method: 'POST', auth: false, body: { email: emailFor(user), password: pass } });
+  if (r.ok && r.data && r.data.access_token) {
+    saveAuth({ access_token: r.data.access_token, refresh_token: r.data.refresh_token, expires_at: Date.now() + (r.data.expires_in || 3600) * 1000 });
+    return { ok: true };
+  }
+  if (r.status === 400) return { ok: false, msg: 'wrong username or password' };
+  return { ok: false, msg: r.error || ('sign-in failed (http ' + r.status + ')') };
+}
+
+async function refresh() {
+  if (!AUTH || !AUTH.refresh_token) return false;
+  const r = await call('/auth/v1/token?grant_type=refresh_token', { method: 'POST', auth: false, body: { refresh_token: AUTH.refresh_token } });
+  if (r.ok && r.data && r.data.access_token) {
+    saveAuth({ access_token: r.data.access_token, refresh_token: r.data.refresh_token || AUTH.refresh_token, expires_at: Date.now() + (r.data.expires_in || 3600) * 1000 });
+    return true;
+  }
+  return false;
+}
+
+async function authReady() {
+  if (!AUTH || !AUTH.access_token) return false;
+  if (AUTH.expires_at && Date.now() > AUTH.expires_at - 60000) return await refresh();
+  return true;
+}
+
+async function loadData() {
+  let r = await call('/rest/v1/app_state?id=eq.1&select=data');
+  if (r.status === 401 && await refresh()) r = await call('/rest/v1/app_state?id=eq.1&select=data');
+  if (!r.ok || !r.data || !r.data[0]) return { ok: false, msg: r.error || ('load failed (http ' + r.status + ')') };
+  DATA = r.data[0].data;
+  ACTIVE_STATE = DATA.states.length ? DATA.states[0].code : null;
+  render(); setStatus('synced');
+  return { ok: true };
+}
+
 function scheduleSave() {
   setStatus('saving…'); clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
-    const { error } = await sb.from('app_state').update({ data: DATA, updated_at: new Date().toISOString() }).eq('id', 1);
-    setStatus(error ? 'SAVE FAILED' : 'saved ✓');
-    if (error) console.error(error);
+    let r = await call('/rest/v1/app_state?id=eq.1', { method: 'PATCH', body: { data: DATA, updated_at: new Date().toISOString() } });
+    if (r.status === 401 && await refresh()) r = await call('/rest/v1/app_state?id=eq.1', { method: 'PATCH', body: { data: DATA } });
+    setStatus(r.ok ? 'saved ✓' : 'SAVE FAILED');
   }, 300);
 }
 
-// ---------- render (same sheet UI) ----------
+// ---------------- rendering ----------------
 function markClass(v) {
   const s = (v || '').toLowerCase().trim();
   if (!s) return 'empty';
@@ -78,8 +104,7 @@ function editCell(td, get, set, opts = {}) {
     if (stripDashes) v = v.replace(/-/g, '').replace(/\s*,\s*/g, ', ').replace(/\s+/g, ' ').trim();
     const old = get() ?? '';
     if (confirmClear && /used/i.test(old) && !v && !confirm(`Clear "${old}"?`)) { paint(); return; }
-    set(v);
-    if (kind === 'used') applyMark(td, v); else td.textContent = v;
+    set(v); if (kind === 'used') applyMark(td, v); else td.textContent = v;
     scheduleSave();
   };
   td.addEventListener('blur', commit);
@@ -139,8 +164,20 @@ function renderLeads() {
 }
 function render() { renderTabs(); if (TAB === 'banks') renderBanks(); else renderLeads(); }
 
-// ---------- theme ----------
-(function initTheme() {
+// ---------------- login / boot ----------------
+function showLogin(msg = '') {
+  $('#login').hidden = false; $('#app').hidden = true;
+  $('#lerr').style.color = ''; $('#lerr').textContent = msg;
+}
+async function enterApp() {
+  $('#login').hidden = true; $('#app').hidden = false;
+  setStatus('loading…');
+  const res = await loadData();
+  if (!res.ok) setStatus(res.msg || 'load failed');
+}
+
+// theme
+(function () {
   if (localStorage.getItem('theme') === 'dark') document.body.classList.add('dark');
   const btn = $('#theme');
   const sync = () => btn.textContent = document.body.classList.contains('dark') ? '☀️' : '🌙';
@@ -148,33 +185,16 @@ function render() { renderTabs(); if (TAB === 'banks') renderBanks(); else rende
   btn.onclick = () => { document.body.classList.toggle('dark'); localStorage.setItem('theme', document.body.classList.contains('dark') ? 'dark' : 'light'); sync(); };
 })();
 
-// ---------- boot ----------
 $('#login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const errEl = $('#lerr');
-  if (lockState()) return showLogin();
-  errEl.style.color = 'var(--muted)'; errEl.textContent = 'signing in…';
-  try {
-    const { error } = await sb.auth.signInWithPassword({ email: emailFor($('#lu').value), password: $('#lp').value });
-    if (error) {
-      const n = bumpFail();
-      errEl.style.color = '';
-      showLogin(lockState() ? '' : `wrong username or password — ${Math.max(1, 3 - n)} left`);
-    }
-  } catch (ex) {
-    errEl.style.color = ''; errEl.textContent = 'error: ' + (ex.message || ex);
-  }
+  const err = $('#lerr'); err.style.color = 'var(--muted)'; err.textContent = 'signing in…';
+  const res = await login($('#lu').value, $('#lp').value);
+  if (res.ok) { await enterApp(); }
+  else { err.style.color = ''; err.textContent = res.msg; }
 });
-
-// if the library failed to load, say so instead of doing nothing
-if (!window.supabase) {
-  document.getElementById('login').hidden = false;
-  document.getElementById('lerr').textContent = 'failed to load — refresh the page';
-}
-$('#logout').onclick = async () => { await sb.auth.signOut(); showLogin(); };
+$('#logout').onclick = () => { localStorage.removeItem('auth'); AUTH = null; showLogin(); };
 
 (async () => {
-  const { data: { session } } = await sb.auth.getSession();
-  if (session) startApp(); else showLogin();
-  sb.auth.onAuthStateChange((_e, s) => { if (s) startApp(); else showLogin(); });
+  if (await authReady()) { await enterApp(); }
+  else { showLogin(); }
 })();

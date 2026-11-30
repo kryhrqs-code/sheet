@@ -14,6 +14,13 @@ const $ = (s, r = document) => r.querySelector(s);
 const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
 const setStatus = (t) => { const s = $('#status'); if (s) s.textContent = t; };
 const nrm = s => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+async function upsertMark(type, key, account, value) {
+  try {
+    await call('/rest/v1/used_marks?on_conflict=entity_type,entity_key,account_key',
+      { method: 'POST', prefer: 'resolution=merge-duplicates,return=minimal',
+        body: { entity_type: type, entity_key: key, account_key: account, value: value || '' } });
+  } catch (e) {}
+}
 function trace(m) {
   const t = document.getElementById('trace');
   if (t) { t.textContent += (t.textContent ? '\n' : '') + new Date().toLocaleTimeString() + '  ' + m; t.scrollTop = t.scrollHeight; }
@@ -26,11 +33,12 @@ function emailFor(user) {
 }
 function saveAuth(d) { AUTH = d; try { localStorage.setItem('auth', JSON.stringify(d)); } catch (e) { /* private mode: keep in memory */ } }
 
-async function call(path, { method = 'GET', body, auth = true, timeout = 15000 } = {}) {
+async function call(path, { method = 'GET', body, auth = true, timeout = 15000, prefer = '' } = {}) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeout);
   const headers = { 'apikey': SUPABASE_ANON };
   if (body) headers['Content-Type'] = 'application/json';
+  if (prefer) headers['Prefer'] = prefer;
   if (auth && AUTH && AUTH.access_token) headers['Authorization'] = 'Bearer ' + AUTH.access_token;
   try {
     const r = await fetch(SUPABASE_URL + path, {
@@ -96,6 +104,21 @@ async function loadData() {
   if (r.status === 401 && await refresh()) r = await call('/rest/v1/app_state?id=eq.1&select=data');
   if (!r.ok || !r.data || !r.data[0]) return { ok: false, msg: r.error || ('load failed (http ' + r.status + ')') };
   DATA = r.data[0].data;
+  // used marks are authoritative in used_marks (append-only); overlay them so a
+  // stale document can never hide a mark
+  try {
+    const um = await call('/rest/v1/used_marks?select=entity_type,entity_key,account_key,value');
+    if (um.ok && um.data) {
+      const bm = {}, lm = {};
+      um.data.forEach(x => {
+        if (!(x.value || '').trim()) return;
+        if (x.entity_type === 'bank') (bm[x.entity_key] = bm[x.entity_key] || {})[x.account_key] = x.value;
+        else (lm[x.entity_key] = lm[x.entity_key] || {})[x.account_key] = x.value;
+      });
+      (DATA.banks || []).forEach(b => { b.used = bm[b.acc] || {}; });
+      (DATA.leads || []).forEach(l => { l.used = lm[nrm(l.name) + '|' + nrm(l.addy)] || {}; });
+    }
+  } catch (e) {}
   ACTIVE_STATE = DATA.states.length ? DATA.states[0].code : null;
   render(); setStatus('synced');
   // seed a baseline snapshot so the very first revert has somewhere to go
@@ -167,6 +190,7 @@ function editCell(td, get, set, opts = {}) {
     const old = get() ?? '';
     if (confirmClear && /used/i.test(old) && !v && !confirm(`Clear "${old}"?`)) { paint(); return; }
     set(v); if (kind === 'used') applyMark(td, v); else td.textContent = v;
+    if (opts.sync) opts.sync(v);
     scheduleSave();
   };
   td.addEventListener('blur', commit);
@@ -309,7 +333,7 @@ function renderBanks() {
     const tr = el('tr');
     tr.append(editCell(el('td', 'num'), () => b.acc, v => b.acc = v));
     tr.append(editCell(el('td', 'num'), () => b.rou, v => b.rou = v));
-    DATA.accounts.forEach(a => tr.append(editCell(el('td', 'mark'), () => b.used[a.key] || '', v => b.used[a.key] = v, { kind: 'used', confirmClear: true })));
+    DATA.accounts.forEach(a => tr.append(editCell(el('td', 'mark'), () => b.used[a.key] || '', v => b.used[a.key] = v, { kind: 'used', confirmClear: true, sync: v => upsertMark('bank', String(b.acc), a.key, v) })));
     tbody.append(tr);
   });
   t.append(tbody); wrap.append(t); $('#view').replaceChildren(wrap);
@@ -340,7 +364,7 @@ function renderLeads() {
       tr.append(editCell(el('td', 'addy'), () => l.addy, v => l.addy = v));
       tr.append(editCell(el('td', 'ssn'), () => l.ssn, v => l.ssn = v, { stripDashes: true }));
       tr.append(editCell(el('td', 'dob'), () => l.dob, v => l.dob = v));
-      DATA.accounts.forEach(a => tr.append(editCell(el('td', 'mark'), () => l.used[a.key] || '', v => l.used[a.key] = v, { kind: 'used', confirmClear: true })));
+      DATA.accounts.forEach(a => tr.append(editCell(el('td', 'mark'), () => l.used[a.key] || '', v => l.used[a.key] = v, { kind: 'used', confirmClear: true, sync: v => upsertMark('lead', nrm(l.name) + '|' + nrm(l.addy), a.key, v) })));
       tr.append(editCell(el('td', 'muted'), () => l.notes || '', v => l.notes = v));
       tbody.append(tr);
     });
@@ -418,7 +442,7 @@ $('#imp-go').onclick = () => {
 window.__sheet = { get data() { return DATA; }, recomputeStates, scheduleSave, render };
 
 // build tag + live reachability check so failures are visible, not silent
-document.getElementById('build').textContent = 'build b14';
+document.getElementById('build').textContent = 'build b15';
 (async () => {
   const net = document.getElementById('net');
   const r = await call('/auth/v1/settings', { auth: false, timeout: 8000 });

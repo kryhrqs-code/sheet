@@ -151,6 +151,12 @@ function scheduleSave() {
         (DATA.banks || []).forEach(b => { const bu = bm[b.acc]; if (bu) { b.used = b.used || {}; for (const k in bu) if ((bu[k] || '').trim() && !(b.used[k] || '').trim()) b.used[k] = bu[k]; } });
         const lm = {}; (sd.leads || []).forEach(l => lm[nrm(l.name) + '|' + nrm(l.addy)] = l.used || {});
         (DATA.leads || []).forEach(l => { const bu = lm[nrm(l.name) + '|' + nrm(l.addy)]; if (bu) { l.used = l.used || {}; for (const k in bu) if ((bu[k] || '').trim() && !(l.used[k] || '').trim()) l.used[k] = bu[k]; } });
+        // never drop leads/banks added on the server (Forest Search, statewide, imports)
+        const lk = new Set((DATA.leads || []).map(l => nrm(l.name) + '|' + nrm(l.addy)));
+        (sd.leads || []).forEach(l => { const k = nrm(l.name) + '|' + nrm(l.addy); if (!lk.has(k)) { DATA.leads.push(l); lk.add(k); } });
+        const bk = new Set((DATA.banks || []).map(b => String(b.acc)));
+        (sd.banks || []).forEach(b => { if (!bk.has(String(b.acc))) { DATA.banks.push(b); bk.add(String(b.acc)); } });
+        if (typeof recomputeStates === 'function') recomputeStates();
       }
     } catch (e) {}
     (DATA.leads || []).forEach(l => { l.dob = normDOB(l.dob || ''); });
@@ -444,7 +450,7 @@ $('#imp-go').onclick = () => {
 window.__sheet = { get data() { return DATA; }, recomputeStates, scheduleSave, render };
 
 // build tag + live reachability check so failures are visible, not silent
-document.getElementById('build').textContent = 'build b16';
+document.getElementById('build').textContent = 'build b17';
 (async () => {
   const net = document.getElementById('net');
   const r = await call('/auth/v1/settings', { auth: false, timeout: 8000 });

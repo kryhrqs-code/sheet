@@ -119,6 +119,7 @@ async function loadData() {
       (DATA.leads || []).forEach(l => { l.used = lm[nrm(l.name) + '|' + nrm(l.addy)] || {}; });
     }
   } catch (e) {}
+  (DATA.leads || []).forEach(l => { l.dob = normDOB(l.dob || ''); });
   ACTIVE_STATE = DATA.states.length ? DATA.states[0].code : null;
   render(); setStatus('synced');
   // seed a baseline snapshot so the very first revert has somewhere to go
@@ -152,6 +153,7 @@ function scheduleSave() {
         (DATA.leads || []).forEach(l => { const bu = lm[nrm(l.name) + '|' + nrm(l.addy)]; if (bu) { l.used = l.used || {}; for (const k in bu) if ((bu[k] || '').trim() && !(l.used[k] || '').trim()) l.used[k] = bu[k]; } });
       }
     } catch (e) {}
+    (DATA.leads || []).forEach(l => { l.dob = normDOB(l.dob || ''); });
     let r = await call('/rest/v1/app_state?id=eq.1', { method: 'PATCH', body: { data: DATA, updated_at: new Date().toISOString() } });
     if (r.status === 401 && await refresh()) r = await call('/rest/v1/app_state?id=eq.1', { method: 'PATCH', body: { data: DATA } });
     if (r.ok) { try { await snapshot(); } catch (e) {} }
@@ -442,7 +444,7 @@ $('#imp-go').onclick = () => {
 window.__sheet = { get data() { return DATA; }, recomputeStates, scheduleSave, render };
 
 // build tag + live reachability check so failures are visible, not silent
-document.getElementById('build').textContent = 'build b15';
+document.getElementById('build').textContent = 'build b16';
 (async () => {
   const net = document.getElementById('net');
   const r = await call('/auth/v1/settings', { auth: false, timeout: 8000 });

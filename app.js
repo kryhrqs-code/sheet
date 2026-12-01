@@ -9,6 +9,7 @@ const SUPABASE_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFz
 let AUTH = null;
 try { AUTH = JSON.parse(localStorage.getItem('auth') || 'null'); } catch (e) { AUTH = null; }
 let DATA = { accounts: [], states: [], leads: [], banks: [] };
+let UNSEARCHED = [];
 let TAB = 'banks', ACTIVE_STATE = null, SEARCH = '', saveTimer = null;
 const $ = (s, r = document) => r.querySelector(s);
 const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
@@ -118,6 +119,10 @@ async function loadData() {
       (DATA.banks || []).forEach(b => { b.used = bm[b.acc] || {}; });
       (DATA.leads || []).forEach(l => { l.used = lm[nrm(l.name) + '|' + nrm(l.addy)] || {}; });
     }
+  } catch (e) {}
+  try {
+    const u = await call('/rest/v1/unsearched_leads?select=name,addy,age,sex,state&order=name&limit=6000');
+    if (u.ok) UNSEARCHED = u.data || [];
   } catch (e) {}
   (DATA.leads || []).forEach(l => { l.dob = normDOB(l.dob || ''); });
   ACTIVE_STATE = DATA.states.length ? DATA.states[0].code : null;
@@ -362,7 +367,33 @@ function renderLeads() {
   }
   layout.append(side, content); $('#view').replaceChildren(layout);
 }
-function render() { renderTabs(); if (TAB === 'banks') renderBanks(); else renderLeads(); }
+function renderUnsearched() {
+  const wrap = el('div', 'content');
+  const tb = el('div', 'toolbar');
+  const search = el('input'); search.placeholder = 'filter name / address…';
+  const count = el('div', 'count');
+  tb.append(search, count); wrap.append(tb);
+  const t = el('table', 'grid'); const thead = el('thead'); const hr = el('tr');
+  ['Name', 'Addy', 'Age', 'Sex', 'State'].forEach(h => hr.append(el('th', '', h)));
+  thead.append(hr); t.append(thead);
+  const tbody = el('tbody'); t.append(tbody);
+  const draw = () => {
+    const q = search.value.toLowerCase();
+    const rows = UNSEARCHED.filter(r => !q || (r.name + ' ' + r.addy).toLowerCase().includes(q));
+    count.textContent = `${rows.length} unsearched · age 60–65`;
+    tbody.replaceChildren();
+    rows.forEach(r => {
+      const tr = el('tr');
+      tr.append(el('td', 'name', r.name)); tr.append(el('td', 'addy', r.addy));
+      tr.append(el('td', 'num', r.age != null ? String(r.age) : '')); tr.append(el('td', '', r.sex || ''));
+      tr.append(el('td', '', r.state || 'CA')); tbody.append(tr);
+    });
+  };
+  search.oninput = draw; draw();
+  wrap.append(t); $('#view').replaceChildren(wrap);
+}
+
+function render() { renderTabs(); if (TAB === 'banks') renderBanks(); else if (TAB === 'leads') renderLeads(); else renderUnsearched(); }
 
 // ---------------- login / boot ----------------
 function showLogin(msg = '') {
@@ -432,7 +463,7 @@ $('#imp-go').onclick = () => {
 window.__sheet = { get data() { return DATA; }, recomputeStates, scheduleSave, render };
 
 // build tag + live reachability check so failures are visible, not silent
-document.getElementById('build').textContent = 'build b18';
+document.getElementById('build').textContent = 'build b19';
 (async () => {
   const net = document.getElementById('net');
   const r = await call('/auth/v1/settings', { auth: false, timeout: 8000 });

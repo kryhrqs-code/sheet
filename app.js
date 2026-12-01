@@ -164,8 +164,8 @@ async function revert() {
   const r = await call('/rest/v1/app_state_history?select=id,data&order=id.desc&limit=2');
   if (!r.ok || !r.data || r.data.length < 2) { setStatus('nothing to undo'); return; }
   const prev = r.data[1].data;
-  let p = await call('/rest/v1/app_state?id=eq.1', { method: 'PATCH', body: { data: prev, updated_at: new Date().toISOString() } });
-  if (p.status === 401 && await refresh()) p = await call('/rest/v1/app_state?id=eq.1', { method: 'PATCH', body: { data: prev } });
+  let p = await call('/rest/v1/rpc/merge_app_state', { method: 'POST', body: { newdata: prev } });
+  if (p.status === 401 && await refresh()) p = await call('/rest/v1/rpc/merge_app_state', { method: 'POST', body: { newdata: prev } });
   if (p.ok) { await call('/rest/v1/app_state_history?id=eq.' + r.data[0].id, { method: 'DELETE' }); await loadData(); setStatus('reverted ✓'); }
   else setStatus('revert failed');
 }

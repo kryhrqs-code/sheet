@@ -121,8 +121,15 @@ async function loadData() {
     }
   } catch (e) {}
   try {
-    const u = await call('/rest/v1/unsearched_leads?select=name,addy,age,sex,state&order=name&limit=6000');
-    if (u.ok) UNSEARCHED = u.data || [];
+    let all = [], from = 0;
+    for (;;) {
+      const u = await call(`/rest/v1/unsearched_leads?select=name,addy,age,sex,state&order=name&limit=1000&offset=${from}`);
+      if (!u.ok || !u.data || u.data.length === 0) break;
+      all = all.concat(u.data);
+      if (u.data.length < 1000) break;
+      from += 1000;
+    }
+    UNSEARCHED = all;
   } catch (e) {}
   (DATA.leads || []).forEach(l => { l.dob = normDOB(l.dob || ''); });
   ACTIVE_STATE = DATA.states.length ? DATA.states[0].code : null;

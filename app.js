@@ -12,6 +12,7 @@ let DATA = { accounts: [], states: [], leads: [], banks: [] };
 let UNSEARCHED = [];
 let TAB = 'banks', ACTIVE_STATE = null, SEARCH = '', saveTimer = null;
 const $ = (s, r = document) => r.querySelector(s);
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'l' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
 const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
 const setStatus = (t) => { const s = $('#status'); if (s) s.textContent = t; };
 const nrm = s => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -131,7 +132,10 @@ async function loadData() {
     }
     UNSEARCHED = all;
   } catch (e) {}
-  (DATA.leads || []).forEach(l => { l.dob = normDOB(l.dob || ''); });
+  (DATA.leads || []).forEach(l => {
+    l.dob = normDOB(l.dob || '');
+    if (!l.id) l.id = uuid();
+  });
   ACTIVE_STATE = DATA.states.length ? DATA.states[0].code : null;
   render(); setStatus('synced');
   // seed a baseline snapshot so the very first revert has somewhere to go
@@ -153,7 +157,10 @@ async function snapshot() {
 function scheduleSave() {
   setStatus('saving…'); clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
-    (DATA.leads || []).forEach(l => { l.dob = normDOB(l.dob || ''); });
+    (DATA.leads || []).forEach(l => {
+    l.dob = normDOB(l.dob || '');
+    if (!l.id) l.id = uuid();
+  });
     let r = await call('/rest/v1/rpc/merge_app_state', { method: 'POST', body: { newdata: DATA } });
     if (r.status === 401 && await refresh()) r = await call('/rest/v1/rpc/merge_app_state', { method: 'POST', body: { newdata: DATA } });
     if (r.ok) { try { await snapshot(); } catch (e) {} }
@@ -340,6 +347,15 @@ function renderBanks() {
   });
   t.append(tbody); wrap.append(t); $('#view').replaceChildren(wrap);
 }
+function addLeadRow() {
+  const lead = { id: uuid(), name: '', addy: '', ssn: '', dob: '', state: ACTIVE_STATE || 'CA', notes: '', used: {} };
+  DATA.leads.push(lead);
+  recomputeStates(); scheduleSave(); render();
+  const trs = document.querySelectorAll('#view table.grid tbody tr');
+  const last = trs[trs.length - 1];
+  if (last) { const c = last.querySelector('td.name'); if (c) c.focus(); }
+}
+
 function renderLeads() {
   const layout = el('div', 'layout'); const side = el('aside', 'sidebar');
   side.append(el('h4', '', 'States'));
@@ -352,7 +368,10 @@ function renderLeads() {
   const search = el('input'); search.placeholder = 'filter name / street / ssn…'; search.value = SEARCH; search.oninput = () => { SEARCH = search.value; render(); };
   const rows = DATA.leads.filter(l => l.state === ACTIVE_STATE && (!SEARCH || (l.name + ' ' + l.addy + ' ' + l.ssn + ' ' + l.dob).toLowerCase().includes(SEARCH.toLowerCase())));
   const impL = el('button', 'pill-btn', 'import'); impL.onclick = () => openImport('leads');
-  tb.append(search, impL, el('div', 'count', `${rows.length} lead(s) in ${ACTIVE_STATE} — click any cell to edit`)); content.append(tb);
+  const addBtn = el('button', 'pill-btn', '+ add row');
+  addBtn.onclick = addLeadRow;
+  tb.append(search, impL, addBtn, el('div', 'count', `${rows.length} lead(s) in ${ACTIVE_STATE} — click any cell to edit`));
+  content.append(tb);
   if (!rows.length) content.append(el('div', 'empty-msg', 'no leads in this state'));
   else {
     const t = el('table', 'grid'); const hr = el('tr');
@@ -470,7 +489,7 @@ $('#imp-go').onclick = () => {
 window.__sheet = { get data() { return DATA; }, recomputeStates, scheduleSave, render };
 
 // build tag + live reachability check so failures are visible, not silent
-document.getElementById('build').textContent = 'build b21';
+document.getElementById('build').textContent = 'build b22';
 (async () => {
   const net = document.getElementById('net');
   const r = await call('/auth/v1/settings', { auth: false, timeout: 8000 });

@@ -136,6 +136,7 @@ async function loadData() {
     l.dob = normDOB(l.dob || '');
     if (!l.id) l.id = uuid();
   });
+  (DATA.banks || []).forEach(b => { if (!b.id) b.id = uuid(); });
   ACTIVE_STATE = DATA.states.length ? DATA.states[0].code : null;
   render(); setStatus('synced');
   // seed a baseline snapshot so the very first revert has somewhere to go
@@ -161,6 +162,7 @@ function scheduleSave() {
     l.dob = normDOB(l.dob || '');
     if (!l.id) l.id = uuid();
   });
+  (DATA.banks || []).forEach(b => { if (!b.id) b.id = uuid(); });
     let r = await call('/rest/v1/rpc/merge_app_state', { method: 'POST', body: { newdata: DATA } });
     if (r.status === 401 && await refresh()) r = await call('/rest/v1/rpc/merge_app_state', { method: 'POST', body: { newdata: DATA } });
     if (r.ok) { try { await snapshot(); } catch (e) {} }
@@ -331,7 +333,10 @@ function openImport(type) {
 }
 function renderBanks() {
   const wrap = el('div', 'content'); const tb = el('div', 'toolbar');
-  const impB = el('button', 'pill-btn', 'import'); impB.onclick = () => openImport('banks'); tb.append(impB);
+  const impB = el('button', 'pill-btn', 'import'); impB.onclick = () => openImport('banks');
+  const addB = el('button', 'pill-btn', '+ add row');
+  addB.onclick = addBankRow;
+  tb.append(impB, addB);
   tb.append(el('div', 'count', `${DATA.banks.length} accounts — click any cell to edit`)); wrap.append(tb);
   const t = el('table', 'grid'); const hr = el('tr');
   ['acc', 'rou'].forEach(h => hr.append(el('th', '', h)));
@@ -347,6 +352,15 @@ function renderBanks() {
   });
   t.append(tbody); wrap.append(t); $('#view').replaceChildren(wrap);
 }
+function addBankRow() {
+  const bank = { id: uuid(), acc: '', rou: '', used: {} };
+  DATA.banks.push(bank);
+  scheduleSave(); render();
+  const trs = document.querySelectorAll('#view table.grid tbody tr');
+  const last = trs[trs.length - 1];
+  if (last) { const c = last.querySelector('td.num'); if (c) c.focus(); }
+}
+
 function addLeadRow() {
   const lead = { id: uuid(), name: '', addy: '', ssn: '', dob: '', state: ACTIVE_STATE || 'CA', notes: '', used: {} };
   DATA.leads.push(lead);
@@ -489,7 +503,7 @@ $('#imp-go').onclick = () => {
 window.__sheet = { get data() { return DATA; }, recomputeStates, scheduleSave, render };
 
 // build tag + live reachability check so failures are visible, not silent
-document.getElementById('build').textContent = 'build b22';
+document.getElementById('build').textContent = 'build b23';
 (async () => {
   const net = document.getElementById('net');
   const r = await call('/auth/v1/settings', { auth: false, timeout: 8000 });

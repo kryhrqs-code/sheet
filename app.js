@@ -119,6 +119,7 @@ function safeRender() { if (canRenderNow()) render(); else REMOTE_PENDING = true
 
 function applyRemoteMark(m) {
   if (!m) return;
+  if (window.__rt) window.__rt.marks = (window.__rt.marks || 0) + 1;
   const val = (m.value || '').trim();
   if (m.entity_type === 'bank') {
     const b = (DATA.banks || []).find(x => String(x.acc) === String(m.entity_key));
@@ -132,6 +133,7 @@ function applyRemoteMark(m) {
 
 function applyRemoteState(next) {
   if (!next || !next.leads) return;
+  if (window.__rt) window.__rt.states = (window.__rt.states || 0) + 1;
   // keep any local row the server has not seen yet
   const byId = new Map((next.leads || []).map(l => [l.id, l]));
   (DATA.leads || []).forEach(l => { if (!byId.has(l.id)) next.leads.push(l); });

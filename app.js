@@ -17,6 +17,8 @@ const el = (t, c, x) => { const e = document.createElement(t); if (c) e.classNam
 const setStatus = (t) => { const s = $('#status'); if (s) s.textContent = t; };
 const nrm = s => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 async function upsertMark(type, key, account, value) {
+  setMarkLocal(type, key, account, (value || '').trim());
+  LAST_EDIT_AT = Date.now();
   try {
     await call('/rest/v1/used_marks?on_conflict=entity_type,entity_key,account_key',
       { method: 'POST', prefer: 'resolution=merge-duplicates,return=minimal',
@@ -108,6 +110,15 @@ async function authReady() {
 
 let LAST_LOAD = 0;
 let REMOTE_PENDING = false, RT = null;
+let LMARKS = {}, BMARKS = {};      // authoritative overlay, keyed as the DB keys them
+let LAST_EDIT_AT = 0;
+
+function marksFor(key, bank) { return (bank ? BMARKS : LMARKS)[key] || {}; }
+function setMarkLocal(type, key, account, value) {
+  const m = type === 'bank' ? BMARKS : LMARKS;
+  m[key] = m[key] || {};
+  m[key][account] = value || '';
+}
 
 // Two people, one sheet. Marks and row edits arrive over Supabase Realtime so a
 // change shows up in the other window the moment it is committed — not on refresh.
@@ -121,14 +132,16 @@ function applyRemoteMark(m) {
   if (!m) return;
   if (window.__rt) window.__rt.marks = (window.__rt.marks || 0) + 1;
   const val = (m.value || '').trim();
+  setMarkLocal(m.entity_type, m.entity_key, m.account_key, val);
   if (m.entity_type === 'bank') {
     const b = (DATA.banks || []).find(x => String(x.acc) === String(m.entity_key));
-    if (b) { b.used = b.used || {}; b.used[m.account_key] = val; }
+    if (b) { b.used = marksFor(m.entity_key, true); }
   } else {
     const l = (DATA.leads || []).find(x => nrm(x.name) + '|' + nrm(x.addy) === m.entity_key);
-    if (l) { l.used = l.used || {}; l.used[m.account_key] = val; }
+    if (l) { l.used = marksFor(m.entity_key, false); }
   }
-  safeRender();
+  // never yank the table out from under someone who is typing
+  if (canRenderNow() && Date.now() - LAST_EDIT_AT > 1500) render(); else REMOTE_PENDING = true;
 }
 
 function applyRemoteState(next) {
@@ -138,8 +151,15 @@ function applyRemoteState(next) {
   const byId = new Map((next.leads || []).map(l => [l.id, l]));
   (DATA.leads || []).forEach(l => { if (!byId.has(l.id)) next.leads.push(l); });
   DATA = next;
-  (DATA.leads || []).forEach(l => { l.dob = normDOB(l.dob || ''); if (!l.id) l.id = uuid(); });
-  (DATA.banks || []).forEach(b => { if (!b.id) b.id = uuid(); });
+  (DATA.leads || []).forEach(l => {
+    l.dob = normDOB(l.dob || '');
+    if (!l.id) l.id = uuid();
+    l.used = marksFor(nrm(l.name) + '|' + nrm(l.addy), false);   // overlay wins
+  });
+  (DATA.banks || []).forEach(b => {
+    if (!b.id) b.id = uuid();
+    b.used = marksFor(b.acc, true);
+  });
   recomputeStates(); safeRender();
 }
 
@@ -190,8 +210,9 @@ async function loadData() {
         if (x.entity_type === 'bank') (bm[x.entity_key] = bm[x.entity_key] || {})[x.account_key] = x.value;
         else (lm[x.entity_key] = lm[x.entity_key] || {})[x.account_key] = x.value;
       });
-      (DATA.banks || []).forEach(b => { b.used = bm[b.acc] || {}; });
-      (DATA.leads || []).forEach(l => { l.used = lm[nrm(l.name) + '|' + nrm(l.addy)] || {}; });
+      BMARKS = bm; LMARKS = lm;
+      (DATA.banks || []).forEach(b => { b.used = BMARKS[b.acc] || {}; });
+      (DATA.leads || []).forEach(l => { l.used = LMARKS[nrm(l.name) + '|' + nrm(l.addy)] || {}; });
     }
   } catch (e) {}
   try {
@@ -276,6 +297,7 @@ function editCell(td, get, set, opts = {}) {
     const old = get() ?? '';
     if (confirmClear && /used/i.test(old) && !v && !confirm(`Clear "${old}"?`)) { paint(); return; }
     set(v); if (kind === 'used') applyMark(td, v); else td.textContent = v;
+    LAST_EDIT_AT = Date.now();
     if (opts.sync) opts.sync(v);
     scheduleSave();
     if (REMOTE_PENDING) { REMOTE_PENDING = false; setTimeout(render, 0); }
@@ -417,6 +439,7 @@ function renderBanks() {
   const t = el('table', 'grid'); const hr = el('tr');
   ['acc', 'rou'].forEach(h => hr.append(el('th', '', h)));
   DATA.accounts.forEach(a => hr.append(acctTh(a)));
+  hr.append(el('th', '', ''));
   const thead = el('thead'); thead.append(hr); t.append(thead);
   const tbody = el('tbody');
   DATA.banks.forEach(b => {
@@ -424,10 +447,35 @@ function renderBanks() {
     tr.append(editCell(el('td', 'num'), () => b.acc, v => b.acc = v));
     tr.append(editCell(el('td', 'num'), () => b.rou, v => b.rou = v));
     DATA.accounts.forEach(a => tr.append(editCell(el('td', 'mark'), () => b.used[a.key] || '', v => b.used[a.key] = v, { kind: 'used', confirmClear: true, sync: v => upsertMark('bank', String(b.acc), a.key, v) })));
+    const delTd = el('td', 'del');
+    const delBtn = el('button', 'rowdel', '×');
+    delBtn.title = 'delete this bank';
+    delBtn.onclick = () => deleteBankRow(b);
+    delTd.append(delBtn); tr.append(delTd);
     tbody.append(tr);
   });
   t.append(tbody); wrap.append(t); $('#view').replaceChildren(wrap);
 }
+async function deleteLeadRow(l) {
+  if (!l.id) { alert('this row has no id yet — refresh once, then delete'); return; }
+  if (!confirm(`Delete ${l.name || 'this lead'} permanently? Marks go with it.`)) return;
+  const r = await call('/rest/v1/rpc/delete_lead', { method: 'POST', body: { p_id: l.id } });
+  if (!r.ok) { alert('delete failed: ' + (r.error || r.status)); return; }
+  DATA.leads = DATA.leads.filter(x => x.id !== l.id);
+  setStatus('deleted');
+  scheduleSave(); render();
+}
+
+async function deleteBankRow(b) {
+  if (!b.acc) { DATA.banks = DATA.banks.filter(x => x !== b); render(); return; }
+  if (!confirm(`Delete bank ${b.acc} permanently?`)) return;
+  const r = await call('/rest/v1/rpc/delete_bank', { method: 'POST', body: { p_acc: String(b.acc) } });
+  if (!r.ok) { alert('delete failed: ' + (r.error || r.status)); return; }
+  DATA.banks = DATA.banks.filter(x => x !== b);
+  setStatus('deleted');
+  render();
+}
+
 function addBankRow() {
   const bank = { id: uuid(), acc: '', rou: '', used: {} };
   DATA.banks.push(bank);
@@ -466,7 +514,8 @@ function renderLeads() {
   else {
     const t = el('table', 'grid'); const hr = el('tr');
     ['Name', 'Addy', 'SSN', 'DOB'].forEach(h => hr.append(el('th', '', h)));
-    DATA.accounts.forEach(a => hr.append(acctTh(a))); hr.append(el('th', '', 'Notes'));
+    DATA.accounts.forEach(a => hr.append(acctTh(a)));
+    hr.append(el('th', '', 'Notes')); hr.append(el('th', '', ''));
     const thead = el('thead'); thead.append(hr); t.append(thead);
     const tbody = el('tbody');
     rows.forEach(l => {
@@ -477,6 +526,11 @@ function renderLeads() {
       tr.append(editCell(el('td', 'dob'), () => l.dob, v => l.dob = v));
       DATA.accounts.forEach(a => tr.append(editCell(el('td', 'mark'), () => l.used[a.key] || '', v => l.used[a.key] = v, { kind: 'used', confirmClear: true, sync: v => upsertMark('lead', nrm(l.name) + '|' + nrm(l.addy), a.key, v) })));
       tr.append(editCell(el('td', 'muted'), () => l.notes || '', v => l.notes = v));
+      const delTd = el('td', 'del');
+      const delBtn = el('button', 'rowdel', '×');
+      delBtn.title = 'delete this lead';
+      delBtn.onclick = () => deleteLeadRow(l);
+      delTd.append(delBtn); tr.append(delTd);
       tbody.append(tr);
     });
     t.append(tbody); content.append(t);
@@ -579,7 +633,7 @@ $('#imp-go').onclick = () => {
 window.__sheet = { get data() { return DATA; }, recomputeStates, scheduleSave, render };
 
 // build tag + live reachability check so failures are visible, not silent
-document.getElementById('build').textContent = 'build b25';
+document.getElementById('build').textContent = 'build b26';
 (async () => {
   const net = document.getElementById('net');
   const r = await call('/auth/v1/settings', { auth: false, timeout: 8000 });

@@ -117,3 +117,11 @@ table.grid td.num,table.grid td.ssn,table.grid td.dob{white-space:nowrap}
   .toolbar input{flex:1 1 auto;min-width:0}
   .brand{font-size:13px}
 }
+
+/* per-row delete */
+td.del { width: 34px; text-align: center; padding: 0 4px; }
+button.rowdel {
+  border: 0; background: transparent; color: #6b7280; font-size: 16px;
+  line-height: 1; cursor: pointer; padding: 2px 6px; border-radius: 4px;
+}
+button.rowdel:hover { background: #7f1d1d; color: #fff; }

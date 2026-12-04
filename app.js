@@ -285,7 +285,7 @@ function markClass(v) {
 }
 function applyMark(td, v) { td.classList.remove('mark-ok', 'mark-bad', 'mark-warn', 'mark-empty'); td.classList.add('mark-' + markClass(v)); }
 function editCell(td, get, set, opts = {}) {
-  const { kind = 'text', stripDashes = false, confirmClear = false } = opts;
+  const { kind = 'text', stripDashes = false, confirmClear = false, pad = 0 } = opts;
   td.classList.add('edit'); td.contentEditable = 'true'; td.spellcheck = false;
   const paint = () => { const v = get() ?? ''; td.textContent = v; if (kind === 'used') applyMark(td, v); };
   paint();
@@ -294,6 +294,7 @@ function editCell(td, get, set, opts = {}) {
   const commit = () => {
     let v = (td.innerText || '').replace(/\u00a0/g, ' ').trim();
     if (stripDashes) v = v.replace(/-/g, '').replace(/\s*,\s*/g, ', ').replace(/\s+/g, ' ').trim();
+    if (pad) { v = v.replace(/\D/g, ''); if (v && v.length < pad) v = v.padStart(pad, '0'); }
     const old = get() ?? '';
     if (confirmClear && /used/i.test(old) && !v && !confirm(`Clear "${old}"?`)) { paint(); return; }
     set(v); if (kind === 'used') applyMark(td, v); else td.textContent = v;
@@ -445,7 +446,7 @@ function renderBanks() {
   DATA.banks.forEach(b => {
     const tr = el('tr');
     tr.append(editCell(el('td', 'num'), () => b.acc, v => b.acc = v));
-    tr.append(editCell(el('td', 'num'), () => b.rou, v => b.rou = v));
+    tr.append(editCell(el('td', 'num'), () => b.rou, v => b.rou = v, { pad: 9 }));
     DATA.accounts.forEach(a => tr.append(editCell(el('td', 'mark'), () => b.used[a.key] || '', v => b.used[a.key] = v, { kind: 'used', confirmClear: true, sync: v => upsertMark('bank', String(b.acc), a.key, v) })));
     const delTd = el('td', 'del');
     const delBtn = el('button', 'rowdel', '×');
@@ -633,7 +634,7 @@ $('#imp-go').onclick = () => {
 window.__sheet = { get data() { return DATA; }, recomputeStates, scheduleSave, render };
 
 // build tag + live reachability check so failures are visible, not silent
-document.getElementById('build').textContent = 'build b26';
+document.getElementById('build').textContent = 'build b27';
 (async () => {
   const net = document.getElementById('net');
   const r = await call('/auth/v1/settings', { auth: false, timeout: 8000 });

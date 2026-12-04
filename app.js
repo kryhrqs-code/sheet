@@ -101,11 +101,26 @@ async function authReady() {
   return true;
 }
 
+let LAST_LOAD = 0;
+
+// Two people can have the sheet open at once. Marks live in their own table so they
+// never collide, but a stale tab can still rewrite a row's fields (name/addy/ssn) on
+// save. Reloading on focus shrinks that window; it never runs while a cell is focused.
+async function refreshIfStale() {
+  if (Date.now() - LAST_LOAD < 45000) return;
+  const ae = document.activeElement;
+  if (ae && (ae.isContentEditable || ae.tagName === 'INPUT')) return;
+  if (saveTimer) return;
+  await loadData();
+  recomputeStates(); render();
+}
+
 async function loadData() {
   let r = await call('/rest/v1/app_state?id=eq.1&select=data');
   if (r.status === 401 && await refresh()) r = await call('/rest/v1/app_state?id=eq.1&select=data');
   if (!r.ok || !r.data || !r.data[0]) return { ok: false, msg: r.error || ('load failed (http ' + r.status + ')') };
   DATA = r.data[0].data;
+  LAST_LOAD = Date.now();
   // used marks are authoritative in used_marks (append-only); overlay them so a
   // stale document can never hide a mark
   try {
@@ -503,7 +518,7 @@ $('#imp-go').onclick = () => {
 window.__sheet = { get data() { return DATA; }, recomputeStates, scheduleSave, render };
 
 // build tag + live reachability check so failures are visible, not silent
-document.getElementById('build').textContent = 'build b23';
+document.getElementById('build').textContent = 'build b24';
 (async () => {
   const net = document.getElementById('net');
   const r = await call('/auth/v1/settings', { auth: false, timeout: 8000 });

@@ -85,11 +85,16 @@ async function login(user, pass) {
   return { ok: false, msg: 'sign-in failed (http ' + r.status + '): ' + m };
 }
 
+async function syncRealtimeAuth() {
+  try { if (RT && AUTH && AUTH.access_token) await RT.realtime.setAuth(AUTH.access_token); } catch (e) {}
+}
+
 async function refresh() {
   if (!AUTH || !AUTH.refresh_token) return false;
   const r = await call('/auth/v1/token?grant_type=refresh_token', { method: 'POST', auth: false, body: { refresh_token: AUTH.refresh_token } });
   if (r.ok && r.data && r.data.access_token) {
     saveAuth({ access_token: r.data.access_token, refresh_token: r.data.refresh_token || AUTH.refresh_token, expires_at: Date.now() + (r.data.expires_in || 3600) * 1000 });
+    syncRealtimeAuth();
     return true;
   }
   return false;
@@ -102,6 +107,57 @@ async function authReady() {
 }
 
 let LAST_LOAD = 0;
+let REMOTE_PENDING = false, RT = null;
+
+// Two people, one sheet. Marks and row edits arrive over Supabase Realtime so a
+// change shows up in the other window the moment it is committed — not on refresh.
+function canRenderNow() {
+  const ae = document.activeElement;
+  return !(ae && (ae.isContentEditable || ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA'));
+}
+function safeRender() { if (canRenderNow()) render(); else REMOTE_PENDING = true; }
+
+function applyRemoteMark(m) {
+  if (!m) return;
+  const val = (m.value || '').trim();
+  if (m.entity_type === 'bank') {
+    const b = (DATA.banks || []).find(x => String(x.acc) === String(m.entity_key));
+    if (b) { b.used = b.used || {}; b.used[m.account_key] = val; }
+  } else {
+    const l = (DATA.leads || []).find(x => nrm(x.name) + '|' + nrm(x.addy) === m.entity_key);
+    if (l) { l.used = l.used || {}; l.used[m.account_key] = val; }
+  }
+  safeRender();
+}
+
+function applyRemoteState(next) {
+  if (!next || !next.leads) return;
+  // keep any local row the server has not seen yet
+  const byId = new Map((next.leads || []).map(l => [l.id, l]));
+  (DATA.leads || []).forEach(l => { if (!byId.has(l.id)) next.leads.push(l); });
+  DATA = next;
+  (DATA.leads || []).forEach(l => { l.dob = normDOB(l.dob || ''); if (!l.id) l.id = uuid(); });
+  (DATA.banks || []).forEach(b => { if (!b.id) b.id = uuid(); });
+  recomputeStates(); safeRender();
+}
+
+async function initRealtime() {
+  if (RT) return;
+  try {
+    const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
+    RT = createClient(SUPABASE_URL, SUPABASE_ANON, {
+      auth: { persistSession: false, autoRefreshToken: false },
+      realtime: { params: { eventsPerSecond: 20 } },
+    });
+    await RT.realtime.setAuth(AUTH.access_token);
+    RT.channel('sheet-sync')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'used_marks' },
+          p => applyRemoteMark(p.new))
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'app_state' },
+          p => applyRemoteState(p.new && p.new.data))
+      .subscribe(st => { if (st === 'SUBSCRIBED') console.log('realtime: live'); });
+  } catch (e) { console.warn('realtime unavailable', e); }
+}
 
 // Two people can have the sheet open at once. Marks live in their own table so they
 // never collide, but a stale tab can still rewrite a row's fields (name/addy/ssn) on
@@ -151,6 +207,7 @@ async function loadData() {
     l.dob = normDOB(l.dob || '');
     if (!l.id) l.id = uuid();
   });
+  initRealtime();
   (DATA.banks || []).forEach(b => { if (!b.id) b.id = uuid(); });
   ACTIVE_STATE = DATA.states.length ? DATA.states[0].code : null;
   render(); setStatus('synced');
@@ -177,6 +234,7 @@ function scheduleSave() {
     l.dob = normDOB(l.dob || '');
     if (!l.id) l.id = uuid();
   });
+  initRealtime();
   (DATA.banks || []).forEach(b => { if (!b.id) b.id = uuid(); });
     let r = await call('/rest/v1/rpc/merge_app_state', { method: 'POST', body: { newdata: DATA } });
     if (r.status === 401 && await refresh()) r = await call('/rest/v1/rpc/merge_app_state', { method: 'POST', body: { newdata: DATA } });
@@ -218,6 +276,7 @@ function editCell(td, get, set, opts = {}) {
     set(v); if (kind === 'used') applyMark(td, v); else td.textContent = v;
     if (opts.sync) opts.sync(v);
     scheduleSave();
+    if (REMOTE_PENDING) { REMOTE_PENDING = false; setTimeout(render, 0); }
   };
   td.addEventListener('blur', commit);
   td.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); td.blur(); } else if (e.key === 'Escape') { paint(); td.blur(); } });
@@ -518,7 +577,7 @@ $('#imp-go').onclick = () => {
 window.__sheet = { get data() { return DATA; }, recomputeStates, scheduleSave, render };
 
 // build tag + live reachability check so failures are visible, not silent
-document.getElementById('build').textContent = 'build b24';
+document.getElementById('build').textContent = 'build b25';
 (async () => {
   const net = document.getElementById('net');
   const r = await call('/auth/v1/settings', { auth: false, timeout: 8000 });
